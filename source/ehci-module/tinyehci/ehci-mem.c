@@ -25,7 +25,7 @@ static inline void ehci_qtd_init(struct ehci_qtd *qtd
         dma_addr_t dma = ehci_virt_to_dma(qtd);
 	memset (qtd, 0, sizeof *qtd);
 	qtd->qtd_dma = dma;
-	qtd->hw_token = (QTD_STS_HALT);
+	qtd->hw_token = cpu_to_hc32(QTD_STS_HALT);
 	qtd->hw_next = EHCI_LIST_END();
 	qtd->hw_alt_next = EHCI_LIST_END();
 }
@@ -61,10 +61,23 @@ int ehci_mem_init (void)
 	ehci->asyncqh->qh_dma = ehci_virt_to_dma(ehci->asyncqh);
         ehci->asyncqh->qtd_head = NULL;
 
-        ehci->async = ehci_maligned(sizeof(struct ehci_qh),32,4096);
+        ehci->async = ehci_maligned(sizeof(struct ehci_qh),64,4096);
 	ehci->async->ehci = ehci;
 	ehci->async->qh_dma = ehci_virt_to_dma(ehci->async);
         ehci->async->qtd_head = NULL;
+
+        for(i=0;i<2;i++){
+                ehci->pqh[i] = ehci_maligned(sizeof(struct ehci_qh),64,4096);
+                ehci->pqh[i]->ehci = ehci;
+                ehci->pqh[i]->qh_dma = ehci_virt_to_dma(ehci->pqh[i]);
+                ehci->pqh[i]->qtd_head = NULL;
+                ehci->pqh_q[i][0] = ehci_maligned(sizeof(struct ehci_qtd),32,4096);
+                ehci->pqh_q[i][1] = ehci_maligned(sizeof(struct ehci_qtd),32,4096);
+                ehci->pqh_dummy[i] = 0;
+                ehci->pqh_ep[i] = 0;
+                ehci->pqh_dev_id[i] = 0;
+                ehci->pqh_dev[i] = NULL;
+        }
 
         return 0;
 }

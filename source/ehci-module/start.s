@@ -42,6 +42,16 @@ _start:
 	ldr	r3, =main
 	bx	r3
 
+	.global os_ahb_flush_from
+os_ahb_flush_from:
+	.long	0xE60005F0
+	bx	lr
+
+	.global os_ahb_flush_to
+os_ahb_flush_to:
+	.long	0xE6000610
+	bx	lr
+
 
 
 /*

@@ -25,7 +25,7 @@ enum{
         ETIMEDOUT,
         EINVAL,
         ENOMEM,
-        
+        EPIPE,	/* the device answered with a STALL (2026-12-17) */
 };
 #define jiffies 0
 #define likely(x)       __builtin_expect(!!(x), 1)

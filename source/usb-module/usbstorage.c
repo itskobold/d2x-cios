@@ -427,9 +427,11 @@ found:
 
 	dev->suspended = 0;
 
-	retval = USBStorage_Reset(dev);
+	/* Match libogc/IOS58 (usbstorage.c:493): do NOT send BOT Bulk-Only Mass Storage Reset
+	   (0x21 0xFF) on open for USB 2.0 drives — it breaks writes on SanDisk USB 3.2Gen1. */
+	/* retval = USBStorage_Reset(dev);
 	if (retval < 0)
-		goto free_and_return;
+		goto free_and_return; */
 
 	retval = __USB_CtrlMsgTimeout(dev, (USB_CTRLTYPE_DIR_DEVICE2HOST | USB_CTRLTYPE_TYPE_CLASS | USB_CTRLTYPE_REC_INTERFACE), USBSTORAGE_GET_MAX_LUN, 0, dev->interface, 1, max_lun);
 

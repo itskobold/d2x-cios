@@ -1,0 +1,185 @@
+{
+  "schema": "d2x-cios-usb3-fix-spec/v1",
+  "date": "2026-12-17",
+  "base_commit": "33ad1ee",
+  "status": "verified",
+  "verification": {
+    "device": "SanDisk USB 3.2Gen1 128GB",
+    "ios58_libogc": "31/31 pass, 0 errors",
+    "cios249_round9": "33/33 pass (1..128 sectors + 40x64-sector burst, 3-16 ms/write), 0 errors",
+    "reference_patch": "/Users/kbld/Wii/builds/2026-12-17-cios-usbfix9/ehci-usb-fix.patch",
+    "reference_log": "/Users/kbld/Wii/builds/2026-12-17-usbtest/usbtest-run10.log"
+  },
+  "root_cause": {
+    "primary": "Both ehci-module (EHCI.app) and usb-module (USBS.app) unconditionally sent BOT Bulk-Only Mass Storage Reset (bmRequestType=0x21, bRequest=0xFF) in USBStorage_Open. libogc skips this for USB 2.0 drives (libogc/usbstorage.c:493). On this USB 3.2Gen1 controller it leaves bulk OUT writes broken (ep 02 / CSW STALL on cIOS 249; 15s hang on cIOS 251 even with unmodified Nintendo IOS58 EHCI).",
+    "secondary_ehci": [
+      "ehci_init did not match IOS58 PHY/chickenbits/UTMI reset (0x0d0400b4/b0/cc=0x000e9891, 1/1/20 ms UTMI reset).",
+      "Missing Starlet AHB bridge flushes (syscalls 0x2f/0x30) around EHCI DMA.",
+      "Non-persistent bulk QHs with RL=4 and CERR=0 instead of IOS58 persistent per-endpoint bulk QHs with dummy-qTD overwrite, RL=0, and CERR=3.",
+      "ehci_qtd_init set hw_token=QTD_STS_HALT without cpu_to_hc32() endian conversion.",
+      "GET_DESCRIPTOR(DEVICE) requested sizeof(dev->desc)=22 instead of USB_DT_DEVICE_SIZE=18.",
+      "USB_ClearHalt did not reset host endpoint data toggle to DATA0; STALL did not return -EPIPE and trigger BOT ClearHalt recovery; infinite retry loop hung on persistent error."
+    ]
+  },
+  "file_constraints": {
+    "crlf": [
+      "source/ehci-module/loop.c",
+      "source/ehci-module/start.s"
+    ],
+    "latin1": [
+      "source/ehci-module/tinyehci/ehci.c"
+    ],
+    "unrelated_local_changes_do_not_touch": [
+      "source/cios-lib/sdio.c",
+      "source/cios-lib/sdio.h",
+      "source/dip-plugin/sdhc.c",
+      "source/fat-module/Makefile",
+      "source/fat-module/main.c",
+      "source/fat-module/module.h",
+      "source/fat-module/sdemu.c",
+      "source/fat-module/sdemu.h",
+      "source/ffs-plugin/fat.c",
+      "source/ffs-plugin/fat.h",
+      "source/ffs-plugin/iop.c"
+    ]
+  },
+  "keep": [
+    {
+      "file": "source/usb-module/usbstorage.c",
+      "changes": [
+        "Remove unconditional USBStorage_Reset(dev) (0x21 0xFF) in USBStorage_Open (~L430) to match libogc/IOS58."
+      ]
+    },
+    {
+      "file": "source/ehci-module/start.s",
+      "changes": [
+        "Keep ARM syscall stubs os_ahb_flush_from (0x2f: 0xE60005F0) and os_ahb_flush_to (0x30: 0xE6000610)."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci_types.h",
+      "changes": [
+        "Keep EPIPE enum value for STALL reporting."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci-mem.c",
+      "changes": [
+        "Keep cpu_to_hc32(QTD_STS_HALT) fix in ehci_qtd_init.",
+        "Keep 64-byte alignment for ehci->async and persistent bulk QH/qTD allocations (pqh[2], pqh_q[2][2], pqh_dummy/ep/dev_id/dev)."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci.h",
+      "changes": [
+        "Keep os_ahb_flush_from / os_ahb_flush_to prototypes.",
+        "Keep persistent QH fields in struct ehci_hcd (pqh[2], pqh_q[2][2], pqh_dummy, pqh_ep, pqh_dev_id, pqh_dev)."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci.c",
+      "changes": [
+        "Keep exact IOS58 ehci_init sequence (0x0d0400b4=0x07802514, 0x0d0400b0=0x00021500, 0x0d0400cc bit7=1/bit8=0, UTMI reset 0x0023/0x2023/0x4023 with 1/1/20 ms delays, 0x0d0400cc|=0x000e9800, AHB flushes).",
+        "Keep ehci_iaa_wait(), ehci_pqh_teardown(), and ehci_do_bulk_persist() as the unconditional bulk path (make TUNE_PERSIST, TUNE_AHB, TUNE_RL0, TUNE_CERR3 unconditional; remove runtime flags).",
+        "Keep handshake() returning -EPIPE on QTD_STS_HALT.",
+        "Keep USB_DT_DEVICE_SIZE (18) in all GET_DESCRIPTOR(DEVICE) calls.",
+        "Keep cnt=1 and removal of stalling USB_ClearHalt(dev, 0) in ehci_init_port().",
+        "Keep ehci_pqh_teardown() in ehci_adquire_port() and before control/non-bulk transfers.",
+        "Keep AHB flushes (os_ahb_flush_from/to) around DMA in control and bulk paths."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/usb.c",
+      "changes": [
+        "Keep set_toggle(fd, endpoint, 0) on successful USB_ClearHalt()."
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/usbstorage.c",
+      "changes": [
+        "Keep unconditional USB_SetConfiguration(dev->usb_fd, dev->configuration) in USBStorage_Open.",
+        "Keep removal of USBStorage_Reset(dev) (0x21 0xFF) and ClearHalt on open; keep GET_MAX_LUN query.",
+        "Keep BOT STALL recovery (USB_ClearHalt on ep_out/ep_in on -EPIPE before CSW/retry) and bounded retry limit (hardcode max tries = 4 instead of ehci_tune_tries).",
+        "Keep removal of redundant double port reset in USBStorage_Init and unplug_procedure."
+      ]
+    }
+  ],
+  "remove": [
+    {
+      "file": "source/ehci-module/module.h",
+      "symbols_or_blocks": [
+        "USB_IOCTL_UMS_TRACE",
+        "USB_IOCTL_UMS_TUNE"
+      ],
+      "result": "file reverts to baseline 33ad1ee"
+    },
+    {
+      "file": "source/ehci-module/loop.c",
+      "symbols_or_blocks": [
+        "case USB_IOCTL_UMS_TRACE",
+        "case USB_IOCTL_UMS_TUNE"
+      ],
+      "result": "file reverts to baseline 33ad1ee (preserve CRLF)"
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci.h",
+      "symbols_or_blocks": [
+        "ehci_trace",
+        "ehci_trace_add",
+        "TRACE",
+        "T_URB..T_REGS",
+        "ehci_tune_flags",
+        "ehci_tune_delay_us",
+        "ehci_tune_tries",
+        "TUNE_PING..TUNE_AHB",
+        "EHCI_MODULE_ROUND",
+        "ehci_trace_regs",
+        "ehci_apply_tune",
+        "ehci_bulk_chain_out",
+        "struct ehci_urb.{transfer_buffer2,transfer_dma2,transfer_buffer_length2}"
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/ehci.c",
+      "symbols_or_blocks": [
+        "ehci_trace",
+        "ehci_tune_flags",
+        "ehci_tune_delay_us",
+        "ehci_tune_tries",
+        "ehci_trace_add()",
+        "ehci_trace_regs()",
+        "ehci_apply_tune()",
+        "ehci_bulk_chain_out()",
+        "all TRACE(...) calls",
+        "all TUNE_* conditionals (inline winning defaults: persistent bulk QHs, AHB flushes, RL=0, CERR=3; drop TUNE_PING, TUNE_CHICKEN, TUNE_IAA, TUNE_CHAIN, and transfer_buffer2 chaining logic in qh_urb_transaction/ehci_do_urb)"
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/usb.c",
+      "symbols_or_blocks": [
+        "TRACE(T_CLEARHALT, ...)",
+        "unused local 'old' in USB_ClearHalt"
+      ]
+    },
+    {
+      "file": "source/ehci-module/tinyehci/usbstorage.c",
+      "symbols_or_blocks": [
+        "all TRACE(...) calls",
+        "TUNE_CHAIN branch (ehci_bulk_chain_out)",
+        "ehci_tune_delay_us sleep",
+        "TUNE_FLIP branch",
+        "TUNE_DUP branch",
+        "ehci_tune_tries reference (replace with constant 4)"
+      ]
+    }
+  ],
+  "build_checks": {
+    "ehci_text_max_bytes": 20480,
+    "ehci_data_bss_max_bytes": 147456,
+    "modules_modified": [
+      "EHCI.app",
+      "USBS.app"
+    ],
+    "note": "Build clean WADs from git archive 33ad1ee plus only the EHCI/USBS changes above; keep unrelated SD-emulation edits separate."
+  }
+}

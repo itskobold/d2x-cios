@@ -33,6 +33,7 @@ bool usbstorage_IsInserted(void);
 bool usbstorage_ReadSectors(u32 sector, u32 numSectors, void *buffer);
 bool usbstorage_WriteSectors(u32 sector, u32 numSectors, void *buffer);
 u32  usbstorage_GetSectorSize(void);
+s32  usbstorage_GetTid(void);
 bool usbstorage_ClearStatus(void);
 bool __usbstorage_Read_Write(u32 write, u32 sector, u32 numSectors, void *buffer);
 

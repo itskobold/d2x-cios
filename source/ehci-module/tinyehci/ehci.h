@@ -53,38 +53,7 @@ struct ehci_device{
 #define get_toggle(dev,ep) (((dev)->toggles>>ep_bit(ep))&1)
 #define set_toggle(dev,ep,v) (dev)->toggles = ((dev)->toggles &(~(1<<ep_bit(ep)))) | ((v)<<ep_bit(ep))
 
-/* A trace of what the driver does, for finding why a drive misbehaves (2026-12-17). Off unless a
-   program hands the module a buffer (USB_IOCTL_UMS_TRACE): records go straight into that buffer,
-   so the program can read them even while the driver is stuck. */
-extern u32 *ehci_trace;
-void ehci_trace_add(u32 code, u32 a, u32 b, u32 c);
-#define TRACE(code,a,b,c) do { if(ehci_trace) ehci_trace_add((code),(u32)(a),(u32)(b),(u32)(c)); } while(0)
-#define T_URB		1	/* (ep<<16)|length, result, qh token after */
-#define T_WAIT		2	/* a wait for the controller failed: result, usbsts, port status */
-#define T_CMD		3	/* (opcode<<24)|sectors, lba */
-#define T_CMDEND	4	/* result, csw status, residue */
-#define T_RESET		5	/* reset of the drive: hard, result */
-#define T_CLEARHALT	6	/* ep, result, toggle before */
-#define T_UNPLUG	7	/* re-attach after an "unplug": result */
-#define T_SENSE		8	/* sense key, (asc<<8)|ascq */
-#define T_GIVEUP	9	/* (write<<31)|sectors, lba, attempts */
-#define T_REGS		10	/* hardware register dump */
-
-/* Settings a program can change (USB_IOCTL_UMS_TUNE), to find what a drive needs (2026-12-17) */
-extern u32 ehci_tune_flags, ehci_tune_delay_us, ehci_tune_tries;
-#define TUNE_PING	1	/* bulk OUT transfers start by asking the device if it is ready */
-#define TUNE_CERR3	2	/* transfers stop after 3 errors (Linux), not never (Hermes) */
-#define TUNE_FLIP	4	/* a write's first data packet goes with the command's data toggle */
-#define TUNE_DUP	8	/* a write's first data packet is sent twice (the first copy to be thrown away) */
-#define TUNE_IAA	16	/* after a transfer, the controller lets go of the queue head (doorbell) before it is reused */
-#define TUNE_CHAIN	32	/* chain CBW and write data qTDs in a single QH execution */
-#define TUNE_CHICKEN	64	/* apply IOS58 USB_CHICKENBITS (0x0d0400cc: clear bit 8, set bit 7 | 0x000e1800) */
-#define TUNE_RL0	128	/* set QH NAK reload RL=0 (matching IOS58) instead of 4 */
-#define TUNE_PERSIST	256	/* IOS58-style persistent per-endpoint bulk QHs (keeps HW DT+PING) */
-#define TUNE_AHB	512	/* Starlet AHB bridge flushes (syscalls 0x2f / 0x30) around DMA */
-#define EHCI_MODULE_ROUND 9	/* this build, for the trace's header */
-void ehci_trace_regs(void);
-void ehci_apply_tune(void);
+/* Starlet AHB bridge flushes (syscalls 0x2f / 0x30), as IOS58 does around EHCI DMA (2026-12-17) */
 void os_ahb_flush_from(u32 dev);
 void os_ahb_flush_to(u32 dev);
 
@@ -95,9 +64,6 @@ struct ehci_urb{
         void* transfer_buffer;
         dma_addr_t transfer_dma;
         u32 transfer_buffer_length;
-        void* transfer_buffer2;
-        dma_addr_t transfer_dma2;
-        u32 transfer_buffer_length2;
         u32 actual_length;
 
         u8 ep;
@@ -300,7 +266,6 @@ void ehci_msleep(int time);
 
 s32 ehci_control_message(struct ehci_device *dev,u8 bmRequestType,u8 bmRequest,u16 wValue,u16 wIndex,u16 wLength,void *buf);
 s32 ehci_bulk_message(struct ehci_device *dev,u8 bEndpoint,u16 wLength,void *rpData);
-s32 ehci_bulk_chain_out(struct ehci_device *dev,u8 bEndpoint,u16 len1,void *buf1,u16 len2,void *buf2);
 int ehci_discover(void);
 int ehci_get_device_list(u8 maxdev,u8 b0,u8*num,u16*buf);
 

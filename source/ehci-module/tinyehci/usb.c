@@ -228,15 +228,10 @@ s32 USB_SetAlternativeInterface(struct ehci_device *fd, u8 interface, u8 alterna
 }
 s32 USB_ClearHalt(struct ehci_device *fd, u8 endpoint)
 {
-	u32 old = get_toggle(fd, endpoint);
 	s32 ret = __usb_control_message(fd, (USB_CTRLTYPE_DIR_HOST2DEVICE | USB_CTRLTYPE_TYPE_STANDARD | USB_CTRLTYPE_REC_ENDPOINT),
                                      USB_REQ_CLEARFEATURE, USB_FEATURE_ENDPOINT_HALT, endpoint, 0, NULL, NULL, NULL);
-	/* The device starts the endpoint again at DATA0 (USB 2.0, 9.4.5), so ours must too (2026-12-17).
-	   Left as it was, the next packet each way had the toggle the device had just used, and the
-	   device took it for a repeat and threw it away: a write's first sector lost and the rest
-	   stored a sector early, over the boot sector and the FAT. */
+	/* the device starts the endpoint again at DATA0 (USB 2.0, 9.4.5), so the host must too (2026-12-17) */
 	if(ret >= 0)
 		set_toggle(fd, endpoint, 0);
-	TRACE(T_CLEARHALT, endpoint, ret, old);
 	return ret;
 }

@@ -37,6 +37,7 @@ OBJS	=	ccsbcs.o		\
 		ff.o			\
 		led.o			\
 		main.o			\
+		sdemu.o			\
 		start.o			\
 		syscall.o
 

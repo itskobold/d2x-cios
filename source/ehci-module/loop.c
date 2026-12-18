@@ -161,6 +161,13 @@ s32 __EHCI_Ioctlv(s32 fd, u32 cmd, ioctlv *vector, u32 inlen, u32 iolen, s32 *ac
 		break;
 	}
 
+	case USB_IOCTL_UMS_GETTID: {
+		/* This module's thread: also serves /dev/sdio/sdhc, which must stay on the real slot */
+		ret = os_get_thread_id();
+
+		break;
+	}
+
 	case USB_IOCTL_UMS_GET_CAPACITY: {
 		void *buffer = vector[0].data;
 
@@ -208,38 +215,6 @@ s32 __EHCI_Ioctlv(s32 fd, u32 cmd, ioctlv *vector, u32 inlen, u32 iolen, s32 *ac
 
 	case USB_IOCTL_UMS_SET_VERBOSE: {
 		/* Do nothing */
-		break;
-	}
-
-	case USB_IOCTL_UMS_TRACE: {
-		/* the trace goes into this buffer (it must stay there: the program reads it, even while the
-		   driver is busy); too small a buffer turns the trace off */
-		u32 *buffer = (u32 *)vector[0].data;
-		u32   len    = vector[0].len;
-
-		ehci_trace = 0;
-		if (iolen == 1 && len >= 32) {
-			buffer[0] = 0;
-			buffer[1] = len / 16 - 1;
-			buffer[2] = EHCI_MODULE_ROUND;
-			buffer[3] = 0;
-			ehci_trace = buffer;
-			ehci_trace_regs();
-		}
-
-		break;
-	}
-
-	case USB_IOCTL_UMS_TUNE: {
-		if (inlen == 3) {
-			ehci_tune_delay_us = *(u32 *)vector[0].data;
-			ehci_tune_flags    = *(u32 *)vector[1].data;
-			ehci_tune_tries    = *(u32 *)vector[2].data;
-			if (ehci_tune_tries < 1)
-				ehci_tune_tries = 1;
-			ehci_apply_tune();
-		}
-		ret = 0;
 		break;
 	}
 

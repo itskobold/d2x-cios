@@ -46,6 +46,8 @@
 #define IOCTL_FAT_MOUNT_USB	0xF2
 #define IOCTL_FAT_UMOUNT_USB	0xF3
 #define IOCTL_FAT_SETNANDPATH	0xF5
+#define IOCTL_FAT_GETTID	0xF7
+#define IOCTL_FAT_GETSDHCTID	0xF9
 
 /* FAT structure */
 typedef struct {
@@ -91,6 +93,10 @@ typedef struct {
 /* Variables */
 static s32 fatFd = 0;
 
+/* The FAT and USB/SDHC modules' threads, -1 when not known (iop.c) */
+s32 fatTid = -1;
+s32 sdhcTid = -1;
+
 /* I/O buffer */
 static fatBuf *iobuf = NULL;
 
@@ -98,8 +104,14 @@ static fatBuf *iobuf = NULL;
 s32 FAT_Init(const char *nandpath)
 {
 	/* FAT module already open */
-	if (fatFd > 0)
+	if (fatFd > 0) {
+		if (sdhcTid < 0) {
+			sdhcTid = os_ioctl(fatFd, IOCTL_FAT_GETSDHCTID, NULL, 0, NULL, 0);
+			if (sdhcTid < 0)
+				sdhcTid = -1;
+		}
 		return 0;
+	}
 
 	/* Allocate memory */
 	if (!iobuf) {
@@ -112,6 +124,16 @@ s32 FAT_Init(const char *nandpath)
 	fatFd = os_open("fat", 0);
 	if (fatFd < 0)
 		return fatFd;
+
+	/* FAT module's thread (an older FAT module refuses the ioctl: -1) */
+	fatTid = os_ioctl(fatFd, IOCTL_FAT_GETTID, NULL, 0, NULL, 0);
+	if (fatTid < 0)
+		fatTid = -1;
+
+	/* USB/SDHC module's thread (serves /dev/sdio/sdhc for SD-hosted games and loaders) */
+	sdhcTid = os_ioctl(fatFd, IOCTL_FAT_GETSDHCTID, NULL, 0, NULL, 0);
+	if (sdhcTid < 0)
+		sdhcTid = -1;
 
 	/* Copy path */
 	strcpy(iobuf->filename, nandpath);

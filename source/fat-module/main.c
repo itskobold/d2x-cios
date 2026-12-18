@@ -30,6 +30,7 @@
 #include "main.h"
 #include "mem.h"
 #include "module.h"
+#include "sdemu.h"
 #include "sdio.h"
 #include "syscalls.h"
 #include "timer.h"
@@ -82,6 +83,18 @@ s32 __FAT_Ioctl(s32 fd, u32 cmd, void *inbuf, u32 inlen, void *iobuf, u32 iolen)
 			}
 		}
 		dbg_printf("FAT: IOCTL_FAT_SETNANDPATH: ret = %d\n", ret);
+		break;
+	}
+
+	case IOCTL_FAT_GETTID: {
+		/* This module's thread: the FFS plugin keeps its own opens of /dev/sdio/slot0 off the virtual SD card */
+		ret = os_get_thread_id();
+		break;
+	}
+
+	case IOCTL_FAT_GETSDHCTID: {
+		/* USB/SDHC module's thread: its /dev/sdio/sdhc server must stay on the real slot */
+		ret = usbstorage_GetTid();
 		break;
 	}
 
@@ -330,6 +343,28 @@ s32 __FAT_Ioctlv(s32 fd, u32 cmd, ioctlv *vector, u32 inlen, u32 iolen)
 		break;
 	}
 
+	/**
+	 * Virtual SD card (sdemu.c): the image's runs of USB drive sectors.
+	 * In: u32 flags, card sectors, number of runs; the runs; the log path
+	 * (optional, on the mounted USB partition, e.g. "1:/folder/sdemu.log").
+	 **/
+	case IOCTL_FAT_SDIMAGE: {
+		ret = IPC_EINVAL;
+		if ((inlen == 2 || inlen == 3) && vector[0].len == 3 * sizeof(u32)) {
+			u32  *hdr  = (u32 *)vector[0].data;
+			u32   num  = hdr[2];
+			char *log  = NULL;
+
+			if (inlen == 3 && vector[2].len && ((char *)vector[2].data)[vector[2].len - 1] == '\0')
+				log = (char *)vector[2].data;
+
+			if (num && num <= SDEMU_MAXFRAGS && vector[1].len == num * sizeof(sdemu_frag))
+				ret = SDEmu_SetImage(hdr[0], hdr[1], (sdemu_frag *)vector[1].data, num, log);
+		}
+
+		break;
+	}
+
 	/** Get mounted partition of the given device **/
 	case IOCTL_FAT_GETPARTITION: {
 		u32 device = *(u32 *)vector[0].data;
@@ -384,6 +419,9 @@ s32 __FAT_Initialize(u32 *queuehandle)
 	os_device_register(DEVICE_FAT, ret);
 	os_device_register("$", ret);
 
+	/* Virtual SD card, for games while nand emulation runs on USB (sdemu.c) */
+	os_device_register(DEVICE_SDEMU, ret);
+
 	/* Copy queue handler */
 	*queuehandle = ret;
 
@@ -409,11 +447,36 @@ int main(void)
 	/* Main loop */
 	while (1) {
 		ipcmessage *message = NULL;
+		u32 held = 0;
 
 		/* Wait for message */
 		ret = os_message_queue_receive(queuehandle, (void *)&message, 0);
 		if (ret)
 			continue;
+
+		/* Virtual SD card (sdemu.c) */
+		if (message->command != IOS_OPEN && message->fd == SDEMU_FD) {
+			switch (message->command) {
+			case IOS_CLOSE:
+				SDEmu_Close();
+				ret = 0;
+				break;
+			case IOS_IOCTL:
+				ret = SDEmu_Ioctl(message, &held);
+				break;
+			case IOS_IOCTLV:
+				ret = SDEmu_Ioctlv(message, &held);
+				break;
+			default:
+				ret = IPC_EINVAL;
+				break;
+			}
+
+			/* A kept event request is answered later */
+			if (!held)
+				os_message_queue_ack((void *)message, ret);
+			continue;
+		}
 
 		switch (message->command) {
 		case IOS_OPEN: {
@@ -431,6 +494,10 @@ int main(void)
 				/* Open file */
 				ret = FAT_Open(path, mode);
 				dbg_printf("FAT: IOS_OPEN: ret = %d\n", ret);
+			}
+			else if (!strcmp(devpath, DEVICE_SDEMU)) {
+				/* Open virtual SD card */
+				ret = SDEmu_Open();
 			}
 			else if (!strcmp(devpath, DEVICE_FAT)) {
 				/* Open module */

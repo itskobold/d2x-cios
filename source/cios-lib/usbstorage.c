@@ -36,6 +36,7 @@
 #define USB_IOCTL_UMS_WRITE_SECTORS	(UMS_BASE + 0x4)
 #define USB_IOCTL_UMS_READ_STRESS	(UMS_BASE + 0x5)
 #define USB_IOCTL_UMS_SET_VERBOSE	(UMS_BASE + 0x6)
+#define USB_IOCTL_UMS_GETTID		(UMS_BASE + 0x11)
 
 /* Constants */
 #define USB_MAX_SECTORS			64
@@ -245,6 +246,14 @@ u32 usbstorage_GetSectorSize(void)
 {
 	/* Return sector size or 0 if device not opened */
 	return (fd < 0) ? 0 : sectorSz;
+}
+
+s32 usbstorage_GetTid(void)
+{
+	if (fd < 0)
+		return -1;
+
+	return os_ioctlv(fd, USB_IOCTL_UMS_GETTID, 0, 0, NULL);
 }
 
 bool usbstorage_ClearStatus(void)

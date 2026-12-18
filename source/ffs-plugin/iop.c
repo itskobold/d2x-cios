@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "direct_syscalls.h"
+#include "fat.h"
 #include "iop_calls.h"
 #include "fs_tools.h"
 #include "plugin.h"
@@ -146,6 +147,30 @@ char *__IOP_SyscallOpen(char *path, s32 mode)
 
 				/* Replace path */
 				strcpy(newpath, "/dev/null");
+
+				/* Return new path */
+				return newpath;
+			}
+		}
+
+		/*
+		 * USB mode with a virtual SD card: the game's opens of
+		 * /dev/sdio/slot0 go to the FAT module, which serves the card from
+		 * an image on the USB drive (fat-module/sdemu.c). Opens by the FAT
+		 * module or the USB/SDHC module itself (/dev/sdio/sdhc, used for
+		 * SD-hosted games and loaders), and every open while either thread
+		 * isn't known, stay on the real slot.
+		 */
+		if ((config.mode & MODE_USB) && (config.mode & MODE_SDIMAGE) &&
+		    !strcmp(path, "/dev/sdio/slot0") &&
+		    fatTid >= 0 && sdhcTid >= 0) {
+			s32 tid = direct_os_get_thread_id();
+			if (tid != fatTid && tid != sdhcTid) {
+				/* Log */
+				svc_write("IOP: The game is trying to open /dev/sdio/slot0: redirected to the virtual SD card.\n");
+
+				/* Replace path */
+				strcpy(newpath, "sdemu");
 
 				/* Return new path */
 				return newpath;

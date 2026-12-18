@@ -17,6 +17,7 @@
 #define IOCTL_UMS_READ_SECTORS		(UMS_BASE + 0x3)
 #define IOCTL_UMS_WRITE_SECTORS		(UMS_BASE + 0x4)
 #define IOCTL_UMS_UMOUNT		(UMS_BASE + 0x10)
+#define IOCTL_UMS_GETTID		(UMS_BASE + 0x11)
 
 /* WBFS IOCTL commands */
 #define WBFS_BASE			(('W'<<24)|('F'<<16)|('S'<<8))

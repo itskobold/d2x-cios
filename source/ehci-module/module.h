@@ -23,9 +23,8 @@
 #define USB_IOCTL_UMS_READ_STRESS		(UMS_BASE+0x5)
 #define USB_IOCTL_UMS_SET_VERBOSE		(UMS_BASE+0x6)
 #define USB_IOCTL_UMS_UMOUNT			(UMS_BASE+0x10)
+#define USB_IOCTL_UMS_GETTID			(UMS_BASE+0x11)
 #define USB_IOCTL_UMS_WATCHDOG			(UMS_BASE+0x80)
-#define USB_IOCTL_UMS_TRACE			(UMS_BASE+0x90)
-#define USB_IOCTL_UMS_TUNE			(UMS_BASE+0x91)	/* 2026-12-17: delay after a write command (us), TUNE_ flags, tries */	/* 2026-12-17: hand the module a buffer for its trace */
 
 /* WBFS IOCTL commands */
 #define WBFS_BASE				(('W'<<24)|('F'<<16)|('S'<<8))

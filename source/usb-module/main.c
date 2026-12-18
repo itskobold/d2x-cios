@@ -125,6 +125,14 @@ static s32 __USB_Ioctlv(u32 cmd, ioctlv *vector, u32 inlen, u32 iolen)
 		break;
 	}
 
+	/** Get module thread id **/
+	case IOCTL_UMS_GETTID: {
+		/* This module's thread: also serves /dev/sdio/sdhc, which must stay on the real slot */
+		ret = os_get_thread_id();
+
+		break;
+	}
+
 	/** Open WBFS disc **/
 	case IOCTL_WBFS_OPEN_DISC: {
 		u8 *discid = (u8 *)(vector[0].data);

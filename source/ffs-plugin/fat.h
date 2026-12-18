@@ -62,6 +62,10 @@ struct fstats {
 
 /* Prototypes */
 s32 FAT_Init(const char *nandpath);
+
+/* The FAT and USB/SDHC modules' threads, -1 when not known */
+extern s32 fatTid;
+extern s32 sdhcTid;
 s32 FAT_CreateDir(const char *dirpath);
 s32 FAT_CreateFile(const char *filepath);
 s32 FAT_ReadDir(const char *dirpath, void *outbuf, u32 *entries);

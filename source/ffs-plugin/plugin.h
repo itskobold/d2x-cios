@@ -29,6 +29,7 @@
 #define MODE_USB		0x02
 #define MODE_REV17		0x80
 #define MODE_FULL		0x100
+#define MODE_SDIMAGE		0x200	/* USB mode: games' /dev/sdio/slot0 goes to the FAT module's virtual SD card */
 
 
 /* Config structure */

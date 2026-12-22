@@ -224,26 +224,19 @@ s32 __MLoad_System(void)
 
 static s32 __MLoad_Initialize(u32 *queuehandle)
 {
-	/* Heap space */
-	static u32 heapspace[0x1000] ATTRIBUTE_ALIGN(32);
+	/*
+	 * Queue buffer: the only memory needed here, so no heap is created.
+	 * IOS has 16 heaps for all its modules, and WiiConnect24 creates more
+	 * of them when it downloads: without a free one it fails with error -31.
+	 */
+	static u32 buffer[8] ATTRIBUTE_ALIGN(32);
 
-	void *buffer = NULL;
-	s32   ret;
-
-	/* Initialize memory heap */
-	ret = Mem_Init(heapspace, sizeof(heapspace));
-	if (ret < 0)
-		return ret;
+	s32 ret;
 
 	/* Initialize timer subsystem */
 	ret = Timer_Init();
 	if (ret < 0)
 		return ret;
-
-	/* Allocate queue buffer */
-	buffer = Mem_Alloc(0x20);
-	if (!buffer)
-		return IPC_ENOMEM;
 
 	/* Create message queue */
 	ret = os_message_queue_create(buffer, 8);

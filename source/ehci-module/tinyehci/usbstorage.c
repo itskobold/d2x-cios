@@ -1339,9 +1339,17 @@ s_printf("\n***************************************************\nUSBStorage_Init
 				
 		dev->port=i;
 
+		if(i==1 && dev->id == 0){
+			/* the second port again: a drive that didn't answer before, or has been plugged in since */
+			u32 status = ehci_readl(&ehci->regs->port_status[1]);
+			if((status & PORT_CONNECT) && !(status & PORT_OWNER) && !ehci_port_has_drive(1))
+				ehci_writel(PORT_OWNER, &ehci->regs->port_status[1]);
+		}
+
 		if(dev->id != 0){
 			handshake_mode=1;
-			if(USBStorage_Try_Device(dev)==0 || (ehci_reset_port(0)>=0 && USBStorage_Try_Device(dev)==0))
+			unplug_device=0; /* maybe set by the port before */
+			if(USBStorage_Try_Device(dev)==0 || (ehci_reset_port(i)>=0 && USBStorage_Try_Device(dev)==0))
 			{
 				first_access=true;handshake_mode=0;ums_init_done = 1;unplug_device=0;
 				#ifdef MEM_PRINT
@@ -1350,35 +1358,31 @@ s_printf("\n***************************************************\nUSBStorage_Init
 				return 0;
 			}
 		}
-		else
-		{
-			u32 status;
-			handshake_mode=1;
-			status = ehci_readl(&ehci->regs->port_status[0]);
-
-			#ifdef MEM_PRINT
-			s_printf("USBStorage_Init() status %x\n",status);
-					
-			#endif
-					
-			if(status & 1)
-			{
-				if(ehci_reset_port2(0)<0)
-				{
-					ehci_msleep(100);
-					ehci_reset_port(0);
-				}
-				return -101;
-			}
-			else 
-			{
-				return -100;
-			}
-		}
 	}
 
-	
-	return try_status;
+	/* No drive in either port. (This was done, and the search ended, at the first port without a device,
+	   so with port 0 empty port 1 was never looked at.) */
+	{
+		u32 status;
+		handshake_mode=1;
+		status = ehci_readl(&ehci->regs->port_status[0]);
+
+		#ifdef MEM_PRINT
+		s_printf("USBStorage_Init() status %x\n",status);
+				
+		#endif
+				
+		if(status & 1)
+		{
+			if(ehci_reset_port2(0)<0)
+			{
+				ehci_msleep(100);
+				ehci_reset_port(0);
+			}
+			return -101;
+		}
+	}
+	return -100;
 }
 
 // FIX d2x v4beta1
@@ -1408,7 +1412,7 @@ int unplug_procedure(void)
 				USB_Free(__usbfd.buffer);
 			__usbfd.buffer= NULL;
 
-			if(ehci_reset_port(0)>=0)
+			if(ehci_reset_port(__usbfd.usb_fd->port)>=0)
 			{
 				handshake_mode=1;
 				if(USBStorage_Try_Device(__usbfd.usb_fd)==0) {retval=0;unplug_device=0;}

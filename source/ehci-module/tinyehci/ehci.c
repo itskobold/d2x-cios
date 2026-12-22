@@ -1154,7 +1154,8 @@ int ehci_init_port(int port)
     
         // sdlog("USB_REQ_GETDESCRIPTOR ok\n");
 
-        int cnt=1;
+        int cnt=port+1; /* each port its own address: it was 1 for any port, so two drives would clash */
+        int tries=0;
         do{
 	        ehci_msleep(100);
 	        // sdlog("trying USB_REQ_SETADDRESS: %d\n",cnt);
@@ -1190,7 +1191,7 @@ int ehci_init_port(int port)
 	                //return retval;
 	        }//else sdlog("ok checking USB_REQ_GETDESCRIPTOR\n");
         
-        }while(retval<0 && cnt<20);
+        }while(retval<0 && ++tries<20); /* cnt never changed: a drive that kept failing was tried for ever */
         
         //if(retval>=0)sdlog("init ok\n");
         return retval;
@@ -1235,6 +1236,71 @@ int ehci_discover(void)
         }        
         return 0;
 }
+/* Whether the device in a port is a high speed mass storage device: a USB 2.0 drive. Asked as the module
+   starts, so it never waits long: a device that isn't high speed is known by its reset, and one that is
+   but doesn't answer is given up after three tries. Leaves the device reset, with an address. */
+static u8 probe_buf[256] ATTRIBUTE_ALIGN(32);
+
+static int ehci_port_has_drive(int port)
+{
+        u32 __iomem	*status_reg = &ehci->regs->port_status[port];
+        struct ehci_device *dev = &ehci->devices[port];
+        const int old_mode = handshake_mode;
+        const u32 old_timeout = usb_timeout;
+        int try, len, pos, drive = 0;
+
+        dev->port = port;
+        handshake_mode = 1;
+        usb_timeout = 250*1000;
+        for(try = 0; try<3 && !drive; try++){
+                u32 status = ehci_readl(status_reg);
+                if((PORT_OWNER&status) || !(PORT_CONNECT&status))
+                        break;
+                status &= ~(PORT_PE | PORT_RWC_BITS);
+                ehci_writel(status | PORT_RESET, status_reg);
+                ehci_msleep(60);
+                status = ehci_readl(status_reg) & ~(PORT_RWC_BITS | PORT_RESET);
+                ehci_writel(status, status_reg);
+                ehci_msleep(50);
+                status = ehci_readl(status_reg);
+                if(!(status & PORT_PE)){
+                        if(try > 0)
+                                break; // a USB 1.1 device
+                        continue;
+                }
+                dev->id = 0;
+                dev->toggles = 0;
+                if(ehci_control_message(dev,USB_CTRLTYPE_DIR_DEVICE2HOST,
+                                USB_REQ_GETDESCRIPTOR,USB_DT_DEVICE<<8,0,USB_DT_DEVICE_SIZE,&dev->desc) < 0)
+                        continue;
+                if(ehci_control_message(dev,USB_CTRLTYPE_DIR_HOST2DEVICE,
+                                USB_REQ_SETADDRESS,port+1,0,0,0) < 0)
+                        continue;
+                dev->id = port+1;
+                ehci_msleep(10);
+                if(ehci_control_message(dev,USB_CTRLTYPE_DIR_DEVICE2HOST,
+                                USB_REQ_GETDESCRIPTOR,USB_DT_CONFIG<<8,0,USB_DT_CONFIG_SIZE,probe_buf) < 0)
+                        continue;
+                len = probe_buf[2] | (probe_buf[3]<<8);
+                if(len > (int)sizeof(probe_buf))
+                        len = sizeof(probe_buf);
+                if(len < USB_DT_CONFIG_SIZE || ehci_control_message(dev,USB_CTRLTYPE_DIR_DEVICE2HOST,
+                                USB_REQ_GETDESCRIPTOR,USB_DT_CONFIG<<8,0,len,probe_buf) < 0)
+                        continue;
+                /* an interface that is mass storage, bulk only: what USBStorage_Open looks for */
+                for(pos = 0; pos+USB_DT_INTERFACE_SIZE <= len && probe_buf[pos] >= 2; pos += probe_buf[pos])
+                        if(probe_buf[pos+1] == USB_DT_INTERFACE && probe_buf[pos+5] == 0x08 && probe_buf[pos+7] == 0x50)
+                                drive = 1;
+                break; // it answered, whatever it is
+        }
+        if(!drive)
+                dev->id = 0;
+        handshake_mode = old_mode;
+        usb_timeout = old_timeout;
+        unplug_device = 0;
+        return drive;
+}
+
 /* wii: quickly release non ehci or not connected ports,
    as we can't kick OHCI drivers laters if we discover a device for them.
 */
@@ -1247,7 +1313,9 @@ int ehci_release_ports(void)
         for(i = 0;i<ehci->num_port; i++){
           status_reg = &ehci->regs->port_status[i];
           u32 status = ehci_readl(status_reg);
-          if (i==1 || i==2 || !(PORT_CONNECT&status) || PORT_USB11(status))
+          /* The second USB port (1) was always released, so a drive there was never found. It is kept for
+             a drive only: a game's USB microphone, hub or LAN adapter there needs the IOS's own driver. */
+          if (i==2 || !(PORT_CONNECT&status) || PORT_USB11(status) || (i==1 && !ehci_port_has_drive(i)))
             ehci_writel( PORT_OWNER,status_reg); // release port.
         }
         return 0;

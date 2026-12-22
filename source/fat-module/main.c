@@ -567,8 +567,12 @@ int main(void)
 
 			dbg_printf("FAT: IOS_WRITE: fd = %d, buffer = %x, len = %d\n", message->fd, buffer, len);
 
-			/* Invalidate cache */
-			os_sync_before_read(buffer, len);
+			/*
+			 * No os_sync_before_read here: it discards what is still only in the cache.
+			 * The kernel has done it for the PPC's writes, and IOS modules share the cache:
+			 * their data may not be in memory yet, and old data was written instead
+			 * (WiiConnect24's downloads).
+			 */
 
 			/* Sart blinking */
 			Led_BlinkOn();

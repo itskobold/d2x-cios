@@ -228,15 +228,12 @@ static s32 __MLoad_Initialize(u32 *queuehandle)
 	 * Queue buffer: the only memory needed here, so no heap is created.
 	 * IOS has 16 heaps for all its modules, and WiiConnect24 creates more
 	 * of them when it downloads: without a free one it fails with error -31.
+	 * Nothing here may use Mem_Alloc, so no Timer_Init either: it would fail,
+	 * and MLOAD would end before patching the system.
 	 */
 	static u32 buffer[8] ATTRIBUTE_ALIGN(32);
 
 	s32 ret;
-
-	/* Initialize timer subsystem */
-	ret = Timer_Init();
-	if (ret < 0)
-		return ret;
 
 	/* Create message queue */
 	ret = os_message_queue_create(buffer, 8);

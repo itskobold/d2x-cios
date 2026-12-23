@@ -21,6 +21,8 @@
 #define IOCTL_FAT_UMOUNT_USB	0xF3
 #define IOCTL_FAT_GETPARTITION	0xF4
 #define IOCTL_FAT_SETNANDPATH	0xF5
+#define IOCTL_FAT_READ_SD	0xF6
+#define IOCTL_FAT_GETTID	0xF7
 
 /* Device name */
 #define DEVICE_FAT		"fat"

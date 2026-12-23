@@ -28,7 +28,7 @@
 
 
 /* magic numbers that can affect system performance */
-#define	EHCI_TUNE_CERR		0	/* 0-3 qtd retries; 0 == don't stop */ /* by  Hermes: i have replaced 3 by 0 and now it don´t hang when i extract the device*/
+#define	EHCI_TUNE_CERR		3	/* 0-3 qtd retries; 0 == don't stop. 3, as IOS58 (2026-12-17); Hermes had 0 */
 #define	EHCI_TUNE_RL_HS		4	/* nak throttle; see 4.9 */
 #define	EHCI_TUNE_RL_TT		0
 #define	EHCI_TUNE_MULT_HS	1	/* 1-3 transactions/uframe; 4.10.3 */
@@ -170,47 +170,11 @@ int unplug_device=0;
 
 int handshake_mode=0;
 
-u32 *ehci_trace = 0;
-u32 ehci_tune_flags = TUNE_PERSIST | TUNE_AHB | TUNE_RL0 | TUNE_CERR3, ehci_tune_delay_us = 0, ehci_tune_tries = 4;	/* header: records written, records it holds; then 4 words a record */
 
 #include "hollywood.h"
 #define get_timer()  (*(((vu32*)HW_TIMER)))
 
-void ehci_trace_add(u32 code, u32 a, u32 b, u32 c)
-{
-	u32 *r = ehci_trace + 4 + (ehci_trace[0] % ehci_trace[1]) * 4;
-	r[0] = (code << 24) | ((get_timer() >> 11) & 0xffffff);	/* ~1.08 ms units */
-	r[1] = a; r[2] = b; r[3] = c;
-	ehci_trace[0]++;
-	os_sync_after_write(r, 16);
-	os_sync_after_write(ehci_trace, 16);
-}
-
-static u32 saved_chicken = 0;
-static int have_saved_chicken = 0;
-
-void ehci_trace_regs(void)
-{
-	TRACE(T_REGS, ehci_readl((void *)0x0d0400cc), ehci_readl((void *)0x0d0400b4), ehci_readl((void *)0x0d0400b0));
-	TRACE(T_REGS, ehci_readl(&ehci->regs->command), ehci_readl(&ehci->regs->status), ehci_readl(&ehci->regs->port_status[0]));
-}
-
 static void ehci_pqh_teardown(void);
-
-void ehci_apply_tune(void)
-{
-	vu32 *cc = (vu32 *)0x0d0400cc;
-	ehci_pqh_teardown();
-	if (!have_saved_chicken) {
-		saved_chicken = *cc;
-		have_saved_chicken = 1;
-	}
-	if (ehci_tune_flags & TUNE_CHICKEN)
-		*cc = (saved_chicken & ~0x100) | 0x80 | 0x000e9800;
-	else
-		*cc = saved_chicken;
-	TRACE(T_REGS, *cc, saved_chicken, ehci_tune_flags);
-}
 
 static int handshake (void __iomem *pstatus, void __iomem *ptr,
 		      u32 mask, u32 done, int usec)
@@ -250,11 +214,10 @@ static int handshake (void __iomem *pstatus, void __iomem *ptr,
 		
 		if(g_status & STS_ERR) 
 			{
-			/* With unlimited error retries (EHCI_TUNE_CERR 0) a transfer only stops with an error
-			   when the device STALLs it (or babbles): the device is there and saying no. This was
-			   taken for an unplug - the drive reset and set up from scratch for every STALL, the
-			   recovery a STALL asks for (clear it, read the status) never made, until the drive
-			   stopped answering at all (2026-12-17). An unplug is the port's connect bit, above. */
+			/* A halted transfer (a STALL, or repeated errors) is the device there and saying no, not an
+			   unplug (that is the port's connect bit, above): -EPIPE, so the caller clears the halt and
+			   reads the status (2026-12-17). It was taken for an unplug: the drive reset and set up
+			   again for every STALL, until it stopped answering at all. */
 			ret=-EPIPE;
 			goto handshake_exit;
 
@@ -280,7 +243,6 @@ static int handshake (void __iomem *pstatus, void __iomem *ptr,
 						*/
 		}
 handshake_exit:	
-	if(ret) TRACE(T_WAIT, ret, g_status, status);
 
 	ehci_writel (g_mstatus, &ehci->regs->status);
 	/* complete the unlinking of some qh [4.15.2.3] */
@@ -469,7 +431,7 @@ struct ehci_qtd *qh_urb_transaction (
 
         urb->actual_length = 0;
 	token = QTD_STS_ACTIVE;
-	token |= ((ehci_tune_flags & TUNE_CERR3) ? 3 : EHCI_TUNE_CERR) << 10;
+	token |= (EHCI_TUNE_CERR << 10);
 	/* for split transactions, SplitXState initialized to zero */
 
 	len = urb->transfer_buffer_length;
@@ -538,26 +500,6 @@ struct ehci_qtd *qh_urb_transaction (
 		qtd->urb = urb;
 		qtd_prev->hw_next = QTD_NEXT( qtd->qtd_dma);
 		qtd_prev->next = qtd;
-	}
-
-	if (urb->transfer_buffer_length2 > 0) {
-		buf = urb->transfer_dma2;
-		len = urb->transfer_buffer_length2;
-		for (;;) {
-			int this_qtd_len;
-			qtd_prev = qtd;
-			qtd = ehci_qtd_alloc ();
-			if(!qtd) goto cleanup;
-			qtd->urb = urb;
-			qtd_prev->hw_next = QTD_NEXT( qtd->qtd_dma);
-			qtd_prev->next = qtd;
-
-			this_qtd_len = qtd_fill( qtd, buf, len, token, maxpacket);
-			len -= this_qtd_len;
-			buf += this_qtd_len;
-			if (likely (len <= 0))
-				break;
-		}
 	}
 
         qtd->hw_alt_next = EHCI_LIST_END();
@@ -655,17 +597,13 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 else
                         urb->transfer_dma = ehci_dma_map_from(urb->transfer_buffer, urb->transfer_buffer_length);
         }
-        if (urb->transfer_buffer_length2)
-                urb->transfer_dma2 = ehci_dma_map_from(urb->transfer_buffer2, urb->transfer_buffer_length2);
 
         if (ehci->pqh_ep[dir] != urb->ep || ehci->pqh_dev_id[dir] != (u8)dev->id) {
                 if (ehci->pqh_ep[dir] != 0)
                         ehci_pqh_teardown();
                 struct ehci_qtd *d0 = ehci->pqh_q[dir][0];
                 u32 info1 = (((u32)(urb->ep & 0xf)) << 8) | (dev->id & 0x7f) | (2 << 12) | (max_packet(urb->maxpacket) << 16);
-                u32 info2 = (EHCI_TUNE_MULT_HS << 30);
-                if (!(ehci_tune_flags & TUNE_RL0))
-                        info1 |= (EHCI_TUNE_RL_HS << 28);
+                u32 info2 = (EHCI_TUNE_MULT_HS << 30);	/* NAK reload (RL) 0, as IOS58 */
                 ehci_qtd_init(d0);
                 memset(pqh, 0, 12 * 4);
                 pqh->hw_info1 = cpu_to_hc32(info1);
@@ -693,7 +631,7 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
         ehci_qtd_init(new_dummy);
         ehci_dma_map_bidir(new_dummy, sizeof(struct ehci_qtd));
 
-        base_tok = QTD_STS_ACTIVE | (((ehci_tune_flags & TUNE_CERR3) ? 3 : EHCI_TUNE_CERR) << 10);
+        base_tok = QTD_STS_ACTIVE | (EHCI_TUNE_CERR << 10);
         if (urb->input)
                 base_tok |= (1 << 8);
         maxp = max_packet(urb->maxpacket);
@@ -726,22 +664,6 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 last->hw_next = QTD_NEXT(q->qtd_dma);
                 last->next = q;
                 last = q;
-        }
-        if (urb->transfer_buffer_length2 > 0) {
-                buf = urb->transfer_dma2;
-                len = urb->transfer_buffer_length2;
-                while (len > 0) {
-                        q = ehci_qtd_alloc();
-                        if (!q) { ehci->qtd_used = 0; return -ENOMEM; }
-                        q->urb = urb;
-                        chunk = qtd_fill(q, buf, len, base_tok, maxp);
-                        len -= chunk;
-                        buf += chunk;
-                        q->hw_alt_next = EHCI_LIST_END();
-                        last->hw_next = QTD_NEXT(q->qtd_dma);
-                        last->next = q;
-                        last = q;
-                }
         }
 
         last->hw_next = QTD_NEXT(new_dummy->qtd_dma);
@@ -792,11 +714,7 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 else
                         ehci_dma_unmap_from(urb->transfer_dma, urb->transfer_buffer_length);
         }
-        if (urb->transfer_buffer_length2)
-                ehci_dma_unmap_from(urb->transfer_dma2, urb->transfer_buffer_length2);
 
-        TRACE(T_URB, (urb->ep << 16) | ((urb->transfer_buffer_length + urb->transfer_buffer_length2) & 0xffff),
-              retval == 0 ? urb->actual_length : retval, tok_after);
         return retval == 0 ? urb->actual_length : retval;
 }
 
@@ -814,7 +732,8 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
 		//writel (INTR_MASK, &ehci->regs->intr_enable); // try interrupt
 
         //ehci_dbg ("do urb %X %X  ep %X\n",urb->setup_buffer,urb->transfer_buffer,urb->ep);
-        if(urb->ep != 0 && (ehci_tune_flags & TUNE_PERSIST))
+        /* bulk transfers use a queue head kept for each endpoint, as IOS58 (2026-12-17) */
+        if(urb->ep != 0)
                 return ehci_do_bulk_persist(dev, urb);
         ehci_pqh_teardown();
 
@@ -826,9 +745,6 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                         urb->transfer_dma = ehci_dma_map_to(urb->transfer_buffer,urb->transfer_buffer_length);
                 else
                         urb->transfer_dma = ehci_dma_map_from(urb->transfer_buffer,urb->transfer_buffer_length);
-        }
-        if(urb->transfer_buffer_length2){
-                urb->transfer_dma2 = ehci_dma_map_from(urb->transfer_buffer2,urb->transfer_buffer_length2);
         }
         qh = ehci->asyncqh;
         memset(qh,0,12*4);
@@ -855,8 +771,6 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 info2 |= (EHCI_TUNE_MULT_HS << 30);
         }else//bulk
         {
-                if(!(ehci_tune_flags & TUNE_RL0))
-                        info1 |= (EHCI_TUNE_RL_HS << 28);
                 /* The USB spec says that high speed bulk endpoints
                  * always use 512 byte maxpacket.  But some device
                  * vendors decided to ignore that, and MSFT is happy
@@ -883,14 +797,6 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 //ehci_dbg("toggle for ep %x: %d %x\n",urb->ep,get_toggle(dev,urb->ep),qh->hw_token);
         }
 
-	/* A high-speed bulk OUT starts by asking the device whether it is ready (PING; USB 2.0, 8.5.1)
-	   (2026-12-17). The queue head is cleared for every transfer, so the ping state the controller
-	   keeps (set when the device last answered NYET, "got it, not ready for more") was always lost
-	   and the next transfer's first packet went straight out. A drive still busy with the 31-byte
-	   command (SanDisk 3.2Gen1) took a write's first data packet and threw it away: the status never
-	   came (the drive was waiting for its data), and in longer writes every sector landed one early. */
-	if(urb->ep != 0 && !is_input && (ehci_tune_flags & TUNE_PING))
-		qh->hw_token |= cpu_to_hc32(QTD_STS_PING);
 	qh->hw_token &= cpu_to_hc32( QTD_TOGGLE | QTD_STS_PING);
 
         qh->hw_next = QH_NEXT(ehci->async->qh_dma);
@@ -905,14 +811,14 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
         dump_qh(ehci->asyncqh);
         }
 #endif   
-        if(ehci_tune_flags & TUNE_AHB) { os_ahb_flush_from(1); os_ahb_flush_to(6); }
+        os_ahb_flush_from(1); os_ahb_flush_to(6);
         // start (link qh)
         ehci->async->hw_next = QH_NEXT(qh->qh_dma);
         ehci_dma_map_bidir(ehci->async,sizeof(struct ehci_qh));
-        if(ehci_tune_flags & TUNE_AHB) { os_ahb_flush_from(1); os_ahb_flush_to(6); }
+        os_ahb_flush_from(1); os_ahb_flush_to(6);
 
         retval = handshake/*_interrupt*/(&ehci->regs->port_status[dev->port],&ehci->regs->status,STS_INT,STS_INT,usb_timeout);
-        if(ehci_tune_flags & TUNE_AHB) { os_ahb_flush_from(6); os_ahb_flush_to(0); }
+        os_ahb_flush_from(6); os_ahb_flush_to(0);
 		
         //print_hex_dump_bytes ("qh mem",0,(void*)qh,17*4);
         //retval = poll_transfer_end(1000*1000);
@@ -925,9 +831,7 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
         ehci->async->hw_next = QH_NEXT(ehci->async->qh_dma);
         ehci_dma_map_bidir(ehci->async,sizeof(struct ehci_qh));
         ehci_dma_unmap_bidir(ehci->async->qh_dma,sizeof(struct ehci_qh));
-        if(ehci_tune_flags & TUNE_AHB) { os_ahb_flush_from(1); os_ahb_flush_to(6); }
-        if(ehci_tune_flags & TUNE_IAA)
-                ehci_iaa_wait();
+        os_ahb_flush_from(1); os_ahb_flush_to(6);
 
 		
 		// ack
@@ -954,13 +858,10 @@ static int ehci_do_bulk_persist(struct ehci_device *dev, struct ehci_urb *urb)
                 else
                         ehci_dma_unmap_from(urb->transfer_dma,urb->transfer_buffer_length);
         }
-        if(urb->transfer_buffer_length2){
-                ehci_dma_unmap_from(urb->transfer_dma2,urb->transfer_buffer_length2);
-        }
         if(urb->ep==0) //control message
                 ehci_dma_unmap_to(urb->setup_dma,sizeof (usbctrlrequest));
 
-        TRACE(T_URB, (urb->ep << 16) | ((urb->transfer_buffer_length + urb->transfer_buffer_length2) & 0xffff), retval == 0 ? urb->actual_length : retval, hc32_to_cpu(qh->hw_token));
+
 		
         if(retval==0){
                 
@@ -986,8 +887,6 @@ s32 ehci_control_message(struct ehci_device *dev,u8 bmRequestType,u8 bmRequest,u
         urb.input = (bmRequestType&USB_CTRLTYPE_DIR_DEVICE2HOST)!=0;
         urb.maxpacket = 64;
         urb.transfer_buffer_length = wLength;
-        urb.transfer_buffer_length2 = 0;
-        urb.transfer_buffer2 = NULL;
         if (((u32)buf) > 0x13880000){// HW cannot access this buffer, we allow this for convenience
                 int ret;
                 urb.transfer_buffer = USB_Alloc(wLength);
@@ -1013,27 +912,11 @@ s32 ehci_bulk_message(struct ehci_device *dev,u8 bEndpoint,u16 wLength,void *rpD
         urb.maxpacket = 512;
         urb.transfer_buffer_length = wLength;
         urb.transfer_buffer = rpData;
-        urb.transfer_buffer_length2 = 0;
-        urb.transfer_buffer2 = NULL;
         ehci_dbg ( "bulk msg: ep:%02X size:%02X addr:%04X", bEndpoint, wLength, rpData);
         ret= ehci_do_urb(dev,&urb);
         ehci_dbg ( "==>%d\n", ret);
         return ret;
 }
-s32 ehci_bulk_chain_out(struct ehci_device *dev,u8 bEndpoint,u16 len1,void *buf1,u16 len2,void *buf2)
-{
-        struct ehci_urb urb;
-        urb.setup_buffer = NULL;
-        urb.ep = bEndpoint;
-        urb.input = 0;
-        urb.maxpacket = 512;
-        urb.transfer_buffer_length = len1;
-        urb.transfer_buffer = buf1;
-        urb.transfer_buffer_length2 = len2;
-        urb.transfer_buffer2 = buf2;
-        return ehci_do_urb(dev,&urb);
-}
-
 
 int ehci_reset_port_old(int port)
 {

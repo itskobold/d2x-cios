@@ -9,5 +9,6 @@ bool sdio_Shutdown(void);
 bool sdio_ReadSectors (sec_t sector, sec_t numSectors, void *buffer);
 bool sdio_WriteSectors(sec_t sector, sec_t numSectors, const void *buffer);
 bool sdio_IsInserted(void);
+bool sdio_GetCardInfo(void *csd, void *cid, u32 *sdhc);
 
 #endif

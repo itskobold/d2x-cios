@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "direct_syscalls.h"
+#include "fat.h"
 #include "iop_calls.h"
 #include "fs_tools.h"
 #include "plugin.h"
@@ -142,10 +143,22 @@ char *__IOP_SyscallOpen(char *path, s32 mode)
 
 				/* Log */
 				svc_write("IOP: The game is trying to open /dev/sdio/slot0.\n");
-				svc_write("IOP: To avoid interferences with emu nand on sd card the request is redirected to /dev/null.\n");
 
-				/* Replace path */
-				strcpy(newpath, "/dev/null");
+				/*
+				 * Replace path: the FAT module's emulated SD slot, which reads
+				 * the card through the FAT module's own SD driver and refuses
+				 * writes (sdemu.c). The FAT module's own opens (a remount) and
+				 * every open while its thread isn't known stay on /dev/null,
+				 * as before: the FAT module would otherwise wait on itself.
+				 */
+				if (fatTid < 0 || direct_os_get_thread_id() == fatTid) {
+					svc_write("IOP: To avoid interferences with emu nand on sd card the request is redirected to /dev/null.\n");
+					strcpy(newpath, "/dev/null");
+				}
+				else {
+					svc_write("IOP: To avoid interferences with emu nand on sd card the request is redirected to the FAT module's read-only SD slot.\n");
+					strcpy(newpath, "sdemu");
+				}
 
 				/* Return new path */
 				return newpath;

@@ -25,10 +25,12 @@
 
 #include "fat_tools.h"
 #include "fat_wrapper.h"
+#include "fs.h"
 #include "ipc.h"
 #include "led.h"
 #include "main.h"
 #include "mem.h"
+#include "sdemu.h"
 #include "module.h"
 #include "sdio.h"
 #include "syscalls.h"
@@ -38,6 +40,9 @@
 
 
 char *moduleName = "FAT";
+
+/* The SD is mounted here (IOCTL_FAT_MOUNT_SD succeeded, no unmount since) */
+static u32 sdMounted = 0;
 
 static char emuNandPath[192] = "/";
 static u32  emuNandPathLen   = 1;
@@ -82,6 +87,12 @@ s32 __FAT_Ioctl(s32 fd, u32 cmd, void *inbuf, u32 inlen, void *iobuf, u32 iolen)
 			}
 		}
 		dbg_printf("FAT: IOCTL_FAT_SETNANDPATH: ret = %d\n", ret);
+		break;
+	}
+
+	case IOCTL_FAT_GETTID: {
+		/* This module's thread: the FFS plugin keeps its opens of /dev/sdio/slot0 off the emulated slot (sdemu.c) */
+		ret = os_get_thread_id();
 		break;
 	}
 
@@ -286,12 +297,17 @@ s32 __FAT_Ioctlv(s32 fd, u32 cmd, ioctlv *vector, u32 inlen, u32 iolen)
 
 		/* Mount SD card */
 		ret = FAT_Mount(0, partition);
+		if (ret >= 0)
+			sdMounted = 1;
 
 		break;
 	}
 
 	/** Unmount SD card **/
 	case IOCTL_FAT_UMOUNT_SD: {
+		/* No more sector reads through IOCTL_FAT_READ_SD */
+		sdMounted = 0;
+
 		/* Unmount SD card */
 		ret = FAT_Unmount(0);
 		if (ret < 0)
@@ -326,6 +342,30 @@ s32 __FAT_Ioctlv(s32 fd, u32 cmd, ioctlv *vector, u32 inlen, u32 iolen)
 		ret = usbstorage_Shutdown();
 		if (!ret)
 			ret = IPC_EINVAL;
+
+		break;
+	}
+
+	/**
+	 * Read SD sectors, for the DIP's fraglist while the SD is mounted here.
+	 * With nand emulation on the SD the FFS plugin redirects any other open of
+	 * /dev/sdio/slot0 to /dev/null, so a game on the SD can't be read through
+	 * /dev/sdio/sdhc; and a second SD driver would reset the card under this
+	 * one. Read-only, through this module's own SD driver, in turn with the
+	 * emulation's requests.
+	 **/
+	case IOCTL_FAT_READ_SD: {
+		ret = IPC_EINVAL;
+		if (sdMounted && inlen == 2 && iolen == 1 &&
+		    vector[0].len == sizeof(u32) && vector[1].len == sizeof(u32)) {
+			u32   sector     = *(u32 *)vector[0].data;
+			u32   numSectors = *(u32 *)vector[1].data;
+			void *buffer     = vector[2].data;
+
+			/* Whole sectors only */
+			if (numSectors && numSectors <= (0x7FFFFFFF >> 9) && vector[2].len == (numSectors << 9))
+				ret = sdio_ReadSectors(sector, numSectors, buffer) ? 0 : FS_EFATAL;
+		}
 
 		break;
 	}
@@ -384,6 +424,9 @@ s32 __FAT_Initialize(u32 *queuehandle)
 	os_device_register(DEVICE_FAT, ret);
 	os_device_register("$", ret);
 
+	/* Emulated SD slot, for games while nand emulation runs on the SD (sdemu.c) */
+	os_device_register(DEVICE_SDEMU, ret);
+
 	/* Copy queue handler */
 	*queuehandle = ret;
 
@@ -409,11 +452,36 @@ int main(void)
 	/* Main loop */
 	while (1) {
 		ipcmessage *message = NULL;
+		u32 held = 0;
 
 		/* Wait for message */
 		ret = os_message_queue_receive(queuehandle, (void *)&message, 0);
 		if (ret)
 			continue;
+
+		/* Emulated SD slot (sdemu.c) */
+		if (message->command != IOS_OPEN && message->fd == SDEMU_FD) {
+			switch (message->command) {
+			case IOS_CLOSE:
+				SDEmu_Close();
+				ret = 0;
+				break;
+			case IOS_IOCTL:
+				ret = SDEmu_Ioctl(message, &held);
+				break;
+			case IOS_IOCTLV:
+				ret = SDEmu_Ioctlv(message, &held);
+				break;
+			default:
+				ret = IPC_EINVAL;
+				break;
+			}
+
+			/* A kept event request is answered later */
+			if (!held)
+				os_message_queue_ack((void *)message, ret);
+			continue;
+		}
 
 		switch (message->command) {
 		case IOS_OPEN: {
@@ -431,6 +499,10 @@ int main(void)
 				/* Open file */
 				ret = FAT_Open(path, mode);
 				dbg_printf("FAT: IOS_OPEN: ret = %d\n", ret);
+			}
+			else if (!strcmp(devpath, DEVICE_SDEMU)) {
+				/* Open emulated SD slot */
+				ret = SDEmu_Open(sdMounted);
 			}
 			else if (!strcmp(devpath, DEVICE_FAT)) {
 				/* Open module */

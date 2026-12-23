@@ -91,6 +91,8 @@ static u8 write_bounce[WRITE_BOUNCE_SIZE] ATTRIBUTE_ALIGN(32);
 #define USB_DATA_TIMEOUT			(4*1000*1000)
 /* a read or write that fails this many times with the drive there fails, instead of being tried
    for ever (a frozen Wii); the wait for an unplugged drive to come back is kept, to a limit */
+/* tries for a read or write before it fails */
+#define USB_RW_TRIES				4
 #define USB_REATTACH_TICKS			(20*1898*1000)	/* ~20 s of the Hollywood timer */
 
 #define DEVLIST_MAXSIZE    8
@@ -403,53 +405,9 @@ static s32 __cycle(usbstorage_handle *dev, u8 lun, u8 *buffer, u32 len, u8 *cb, 
 
 		if(write)
 		{
-			if(len > 0 && (ehci_tune_flags & TUNE_CHAIN))
-			{
-				thisLen = len > WRITE_BOUNCE_SIZE ? WRITE_BOUNCE_SIZE : len;
-				retval = __fill_cbw(dev, lun, len, CBW_OUT, cb, cbLen);
-				if(retval < 0)
-					continue;
-				ehci_dma_unmap_from((dma_addr_t)buffer, thisLen);
-				memcpy(write_bounce, buffer, thisLen);
-				retval = ehci_bulk_chain_out(dev->usb_fd, dev->ep_out, CBW_SIZE, dev->buffer, thisLen, write_bounce);
-				if(retval == -EPIPE)
-				{
-					USB_ClearHalt(dev->usb_fd, dev->ep_out);
-					stalled = 1;
-					retval = 0;
-					len = 0;
-				}
-				else if(retval == -ENODEV || retval == -ETIMEDOUT)
-					continue;
-				else if(retval != (s32)(CBW_SIZE + thisLen))
-				{
-					if(retval >= 0) retval = USBSTORAGE_EDATARESIDUE;
-					continue;
-				}
-				else
-				{
-					len -= thisLen;
-					buffer += thisLen;
-				}
-			}
-			else
-			{
-				retval = __send_cbw(dev, lun, len, CBW_OUT, cb, cbLen);
-				if(retval < 0)
-					continue;//reset+retry
-				/* give the drive time to get ready for the data: a SanDisk 3.2Gen1 took the first
-				   data packet straight after the command (and a PING) and threw it away (2026-12-17) */
-				if(len > 0 && ehci_tune_delay_us)
-					ehci_usleep(ehci_tune_delay_us);
-				if(len > 0 && (ehci_tune_flags & TUNE_FLIP))
-					set_toggle(dev->usb_fd, dev->ep_out, !get_toggle(dev->usb_fd, dev->ep_out));
-				if(len >= 512 && (ehci_tune_flags & TUNE_DUP))
-				{
-					ehci_dma_unmap_from((dma_addr_t)buffer, 512);
-					memcpy(write_bounce, buffer, 512);
-					__USB_BlkMsgTimeout(dev, dev->ep_out, 512, write_bounce);
-				}
-			}
+			retval = __send_cbw(dev, lun, len, CBW_OUT, cb, cbLen);
+			if(retval < 0)
+				continue;//reset+retry
 			while(len > 0)
 			{
                 thisLen = len > WRITE_BOUNCE_SIZE ? WRITE_BOUNCE_SIZE : len;
@@ -654,7 +612,6 @@ static s32 __usbstorage_reset(usbstorage_handle *dev,int hard_reset)
 {
 	s32 retval;
 	u32 old_usb_timeout=usb_timeout; 
-	TRACE(T_RESET, hard_reset, 0, 0);
 	usb_timeout=1000*1000;
     //int retry = hard_reset;
     int retry = 0;  //first try soft reset
@@ -1110,8 +1067,7 @@ static s32 __usbstorage_failed(usbstorage_handle *dev, u8 lun, u8 status)
 		if(sense)
 		{
 			memset(sense, 0, SCSI_SENSE_REPLY_SIZE);
-			if(__cycle(dev, lun, sense, SCSI_SENSE_REPLY_SIZE, cmd, 6, 0, NULL, NULL) >= 0)
-				TRACE(T_SENSE, sense[2] & 0x0F, (sense[12] << 8) | sense[13], 0);
+			__cycle(dev, lun, sense, SCSI_SENSE_REPLY_SIZE, cmd, 6, 0, NULL, NULL);
 			USB_Free(sense);
 		}
 	}
@@ -1138,9 +1094,7 @@ static s32 __USBStorage_Read(usbstorage_handle *dev, u8 lun, u32 sector, u16 n_s
 		return -EINVAL;
     
 	u32 residue = 0;
-	TRACE(T_CMD, (SCSI_READ_10 << 24) | n_sectors, sector, 0);
 	retval = __cycle(dev, lun, buffer, ((u32) n_sectors) * dev->sector_size[lun], cmd, sizeof(cmd), 0, &status, &residue);
-	TRACE(T_CMDEND, retval, status, residue);
 	if(retval >= 0 && status != 0)
 		retval = __usbstorage_failed(dev, lun, status);
 	return retval;
@@ -1165,9 +1119,7 @@ static s32 __USBStorage_Write(usbstorage_handle *dev, u8 lun, u32 sector, u16 n_
 	if(lun >= dev->max_lun || dev->sector_size[lun] == 0)
 		return -EINVAL;
 	u32 residue = 0;
-	TRACE(T_CMD, (SCSI_WRITE_10 << 24) | n_sectors, sector, 0);
 	retval = __cycle(dev, lun, (u8 *)buffer, ((u32) n_sectors ) * dev->sector_size[lun], cmd, sizeof(cmd), 1, &status, &residue);
-	TRACE(T_CMDEND, retval, status, residue);
 	/* data the drive didn't take (residue) is a failed write, though the drive says "done" (2026-12-17) */
 	if(retval >= 0 && status == 0 && residue != 0)
 		status = 1;
@@ -1486,8 +1438,7 @@ static s32 __usbstorage_rw(int write, u32 sector, u32 numSectors, void *buffer)
 	{
 		if(unplug_device != 0)
 		{
-			s32 r = unplug_procedure();
-			TRACE(T_UNPLUG, r, unplug_device, tries);
+			unplug_procedure();
 			if(unplug_device != 0)
 			{
 				if(!waiting)
@@ -1500,7 +1451,7 @@ static s32 __usbstorage_rw(int write, u32 sector, u32 numSectors, void *buffer)
 				continue;
 			}
 		}
-		if(tries >= (int)ehci_tune_tries)
+		if(tries >= USB_RW_TRIES)
 			break;
 		tries++;
 		usb_timeout = USB_DATA_TIMEOUT;
@@ -1514,7 +1465,6 @@ static s32 __usbstorage_rw(int write, u32 sector, u32 numSectors, void *buffer)
 		if(retval == USBSTORAGE_ETIMEDOUT)
 			unplug_device = 1;
 	}
-	TRACE(T_GIVEUP, ((u32)write << 31) | numSectors, sector, tries);
 	return false;
 }
 

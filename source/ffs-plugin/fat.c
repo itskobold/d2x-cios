@@ -46,6 +46,7 @@
 #define IOCTL_FAT_MOUNT_USB	0xF2
 #define IOCTL_FAT_UMOUNT_USB	0xF3
 #define IOCTL_FAT_SETNANDPATH	0xF5
+#define IOCTL_FAT_GETTID	0xF7
 
 /* FAT structure */
 typedef struct {
@@ -91,6 +92,9 @@ typedef struct {
 /* Variables */
 static s32 fatFd = 0;
 
+/* The FAT module's thread, -1 when not known (iop.c) */
+s32 fatTid = -1;
+
 /* I/O buffer */
 static fatBuf *iobuf = NULL;
 
@@ -112,6 +116,9 @@ s32 FAT_Init(const char *nandpath)
 	fatFd = os_open("fat", 0);
 	if (fatFd < 0)
 		return fatFd;
+
+	/* FAT module's thread */
+	fatTid = os_ioctl(fatFd, IOCTL_FAT_GETTID, NULL, 0, NULL, 0);
 
 	/* Copy path */
 	strcpy(iobuf->filename, nandpath);

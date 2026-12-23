@@ -696,6 +696,30 @@ bool sdio_IsInserted(void)
 			SDIO_STATUS_CARD_INSERTED);
 }
 
+/*
+ * The card's CSD and CID as the SDI module replies them (16 bytes each), and
+ * whether it is block addressed (SDHC): for the FAT module's emulated SD slot.
+ * The card is deselected between transfers, as CMD9 and CMD10 need.
+ */
+bool sdio_GetCardInfo(void *csd, void *cid, u32 *sdhc)
+{
+	/* Card not initialized */
+	if (!__sd0_initialized)
+		return false;
+
+	/* Get CSD */
+	if (__sdio_sendcommand(SDIO_CMD_SENDCSD, SDIOCMD_TYPE_AC, SDIO_RESPOSNE_R2, (__sd0_rca << 16), 0, 0, NULL, csd, 16) < 0)
+		return false;
+
+	/* Get CID */
+	if (__sdio_sendcommand(SDIO_CMD_SENDCID, SDIOCMD_TYPE_AC, SDIO_RESPOSNE_R2, (__sd0_rca << 16), 0, 0, NULL, cid, 16) < 0)
+		return false;
+
+	*sdhc = __sd0_sdhc;
+
+	return true;
+}
+
 bool sdio_IsInitialized(void)
 {
 	/* Check if card is initialized */
